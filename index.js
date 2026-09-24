@@ -1,4 +1,4 @@
-const version = "2.5.2";
+const version = "2.5.6";
 
 const parameterFunctions = require("./includes/parameter_functions");
 
@@ -40,6 +40,8 @@ const airbyteEntityLatest = require("./includes/airbyte_entity_latest");
 const airbyteEntityVersion = require("./includes/airbyte_entity_version");
 const airbyteEntityDataNotFresh = require("./includes/airbyte_entity_data_not_fresh");
 const airbyteReconciliation = require("./includes/airbyte_reconciliation");
+const airbyteEntityFieldUpdates = require("./includes/airbyte_entity_field_updates");
+const airbyteEnumMappingAssertions = require("./includes/airbyte_enum_mapping_assertions");
 
 module.exports = (params) => {
     // Set default values of parameters if parameters with the same name have not been passed to dfeAnalyticsDataform()
@@ -93,8 +95,12 @@ module.exports = (params) => {
             datasetName: null, // name of the BigQuery dataset that Airbyte streams data into
             tablePrefix: '', // prefix for Airbyte table names (e.g., '_airbyte_raw_')
             tableSuffix: '_airbyte', // Suffix for Airbyte output tables (to distinguish from dfe-analytics)
-            defaultPrimaryKeyField: 'id' // Default primary key field name (can be overridden per entity via tableSchema.primaryKey)
+            defaultPrimaryKeyField: 'id', // Default primary key field name (can be overridden per entity via tableSchema.primaryKey)
+            
         },
+
+        enabledAirbyteLegacyMerge: false,
+        airbyteLegacyMergeCutoff: null,
 
         airbyteHeartbeat: {
                 freshnessHours: 12, // Number of hours to wait before triggering an assertion failure, if no new data has been received from Airbyte
@@ -197,7 +203,9 @@ module.exports = (params) => {
             airbyteEntityDataNotFresh: airbyteEntityDataNotFresh(params),
             airbyteGlobalDataFreshness: airbyteGlobalDataFreshness(params),
             airbyteSchemaAssertions: airbyteSchemaAssertions(params),
-            airbyteReconciliation: airbyteReconciliation(params)
+            airbyteReconciliation: airbyteReconciliation(params),
+            airbyteEntityFieldUpdates: airbyteEntityFieldUpdates(params),
+            airbyteEnumMappingAssertions: airbyteEnumMappingAssertions(params)
         });
     }
 

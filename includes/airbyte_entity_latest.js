@@ -10,19 +10,14 @@ module.exports = (params) => {
 
     return params.dataSchema.map(tableSchema => {
         const versionTableName = `${tableSchema.entityTableName}_version_${params.eventSourceName}${suffix}`;
-        const primaryKey = tableSchema.primaryKey || params.airbyteConfig.primaryKeyField || 'id';
-        const hasTimestamps = tableSchema.hasTimestamps; 
-        
-        const fieldAssertionDependencies = params.airbyteEnableAssertions
-            ? params.dataSchema.map(schema =>
-                schema.entityTableName + "_airbyte_fields_not_in_schema_" + params.eventSourceName
-                )
-            : [];
+        const primaryKey = tableSchema.primaryKey || params.airbyteConfig.defaultPrimaryKeyField || 'id';
+        const hasTimestamps = tableSchema.hasTimestamps === undefined
+            ? params.hasTimestamps === true
+            : tableSchema.hasTimestamps === true;
 
         publish(tableSchema.entityTableName + "_latest_" + params.eventSourceName + suffix, {
             ...params.defaultConfig,
             dependencies: [
-                ...fieldAssertionDependencies,
                 ...(params.airbyteReconciliation.enabled
                     ? [airbyteReconciliation.reconciliationNames(params, tableSchema).applyOperationName]
                     : [])

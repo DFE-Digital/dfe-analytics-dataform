@@ -25,12 +25,15 @@ const validTopLevelParameters = ['eventSourceName',
     'hiddenPolicyTagLocation',
     'expirationDays',
     'webRequestEventExpirationDays',
+    'includeEventTags',
     // Airbyte parameters
     'enableAirbyteSource',
     'airbyteConfig',
     'airbyteHeartbeat',
     'hasTimestamps',
-    'airbyteReconciliation'
+    'airbyteReconciliation',
+    'enabledAirbyteLegacyMerge',
+    'airbyteLegacyMergeCutoff'
 ];
 const validDataSchemaTableParameters = ['entityTableName',
     'description',
@@ -53,6 +56,7 @@ const validCustomEventSchemaEventParameters = ['eventType',
 const validDataSchemaKeyParameters = ['keyName',
     'dataType',
     'isArray',
+    'arraySource',
     'description',
     'alias',
     'pastKeyNames',
@@ -60,7 +64,10 @@ const validDataSchemaKeyParameters = ['keyName',
     'foreignKeyName',
     'foreignKeyTable',
     'hidden',
-    'hiddenPolicyTagLocation'
+    'hiddenPolicyTagLocation',
+    'valueMappings',
+    'elementDataType',
+    'preserveArrayOrder'
 ];
 const validCustomEventSchemaKeyParameters = ['keyName',
     'dataType',
@@ -149,6 +156,33 @@ function validateParams(params) {
             if ((key.keyName == tableSchema.primaryKey) && (key.hidden === true || key.hidden === false)) {
                 throw new Error(`The ${key.keyName} field in the ${tableSchema.entityTableName} table has 'hidden' parameter set at field level even though it is the primary key. Set the 'hidePrimaryKey' parameter at table level for this table instead.`);
             }
+            if (key.valueMappings !== undefined) {
+                if (typeof key.valueMappings !== 'object' || Array.isArray(key.valueMappings) || key.valueMappings === null) {
+                    throw new Error(`valueMappings for the ${key.keyName} field in the ${tableSchema.entityTableName} table must be a plain object (e.g. { "0": "draft", "1": "submitted" }).`);
+                }
+                if (Object.keys(key.valueMappings).length === 0) {
+                    throw new Error(`valueMappings for the ${key.keyName} field in the ${tableSchema.entityTableName} table is empty. Either add mappings or remove the valueMappings attribute.`);
+                }
+                const resolvedDataType = key.dataType || 'string';
+                if (resolvedDataType !== 'string') {
+                    throw new Error(`valueMappings for the ${key.keyName} field in the ${tableSchema.entityTableName} table requires dataType to be 'string' (or omitted), but got '${resolvedDataType}'. The output of a valueMappings translation is always a string.`);
+                }
+                Object.entries(key.valueMappings).forEach(([k, v]) => {
+                    if (typeof v !== 'string') {
+                        throw new Error(`valueMappings for the ${key.keyName} field in the ${tableSchema.entityTableName} table: all values must be strings, but the mapping for key "${k}" is ${typeof v}.`);
+                    }
+                });
+            }
+
+            // preserveArrayOrder is read as `=== true`, so a quoted value would silently do nothing
+            if (key.preserveArrayOrder !== undefined && typeof key.preserveArrayOrder !== 'boolean') {
+                throw new Error(`preserveArrayOrder for the ${key.keyName} field in the ${tableSchema.entityTableName} table is not a boolean value. Ensure it is set to true or false, and that it is not in quotes.`);
+            }
+            // 'json' is excluded: JSON is not orderable or groupable in BigQuery, so an array of it
+            // cannot be stored in a canonical order
+            if (key.elementDataType && !['boolean', 'timestamp', 'date', 'integer', 'float', 'string'].includes(key.elementDataType)) {
+                throw new Error(`Unrecognised elementDataType '${key.elementDataType}' for the ${key.keyName} field in the ${tableSchema.entityTableName} table. elementDataType should be set to boolean, timestamp, date, integer, float or string, or not set.`);
+            }
         })
     });
     // Loop through customEventSchema to handle errors
@@ -220,6 +254,11 @@ function validateParams(params) {
         });
     }
 
+    // Read as `=== true` in the events model, so a non-boolean would silently disable the feature
+    if (params.includeEventTags !== undefined && typeof params.includeEventTags !== 'boolean') {
+        throw new Error(`includeEventTags must be a boolean value (true or false), not "${params.includeEventTags}".`);
+    }
+    
     if (params.airbyteReconciliation !== undefined) {
         if (typeof params.airbyteReconciliation !== 'object' || params.airbyteReconciliation === null) {
             throw new Error(`airbyteReconciliation must be an object, not "${params.airbyteReconciliation}".`);
@@ -227,6 +266,11 @@ function validateParams(params) {
         if (params.airbyteReconciliation.enabled !== undefined && typeof params.airbyteReconciliation.enabled !== 'boolean') {
             throw new Error(`airbyteReconciliation.enabled must be a boolean, not "${params.airbyteReconciliation.enabled}".`);
         }
+    }
+
+    // Read as `=== true` in the Airbyte version model, so a non-boolean would silently disable the merge
+    if (params.enabledAirbyteLegacyMerge !== undefined && typeof params.enabledAirbyteLegacyMerge !== 'boolean') {
+        throw new Error(`enabledAirbyteLegacyMerge must be a boolean value (true or false), not "${params.enabledAirbyteLegacyMerge}".`);
     }
 
     return params;
