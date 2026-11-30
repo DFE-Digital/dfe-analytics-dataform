@@ -225,15 +225,12 @@ module.exports = (params) => {
         const unavailablePlaceholder = params.airbyteConfig.unavailableValuePlaceholder || '__debezium_unavailable_value';
         const placeholderSql = `'${unavailablePlaceholder.replace(/'/g, "\\'")}'`;
         /* some connectors write the same "unchanged" marker as a java object instead
-           (e.g. java.lang.Object@b0e1d6c, the hash changes between connector restarts), so it's matched by pattern */
-        const unavailablePatterns = params.airbyteConfig.unavailableValuePatterns || ['^java\\.lang\\.Object@[0-9a-f]+$'];
-        const placeholderPatternSql = unavailablePatterns.length > 0 ?
-            `'${unavailablePatterns.join('|').replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'` :
-            null;
+           (e.g. java.lang.Object@b0e1d6c, the hash changes between connector restarts), so it's matched by pattern.
+           it's a known airbyte issue (airbytehq/airbyte#30518), so the pattern isn't configurable */
+        const javaPlaceholderPatternSql = `r'^java\\.lang\\.Object@[0-9a-f]+$'`;
         /* true when the string expression s is a placeholder */
-        const isPlaceholderValueSql = s => placeholderPatternSql ?
-            `(${s} = ${placeholderSql} OR REGEXP_CONTAINS(${s}, ${placeholderPatternSql}))` :
-            `${s} = ${placeholderSql}`;
+        const isPlaceholderValueSql = s =>
+            `(${s} = ${placeholderSql} OR REGEXP_CONTAINS(${s}, ${javaPlaceholderPatternSql}))`;
         const placeholderKeys = mergeKeys.filter(k =>
             !k.historic && !isArrayKey(k) &&
             (k.valueMappings || !k.dataType || k.dataType === 'string' || k.dataType === 'json'));
