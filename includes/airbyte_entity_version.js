@@ -12,7 +12,7 @@
        _airbyte_generation_id - Airbyte sync generation identifier
        _ab_cdc_updated_at     - CDC timestamp of the change event (string, e.g. '2026-02-11T10:30:45.123456Z')
        _ab_cdc_deleted_at     - Non-null only for deletion events
-       _ab_cdc_lsn            - CDC log sequence number
+       _ab_cdc_lsn            - CDC log sequence number (orders writes that share an _ab_cdc_updated_at)
    - other columns vary per entity (defined in dataSchema keys)
   
    Legacy merge:
@@ -224,12 +224,22 @@ module.exports = (params) => {
            swaps it for the previous value. only string/json/valueMappings keys, not arrays */
         const unavailablePlaceholder = params.airbyteConfig.unavailableValuePlaceholder || '__debezium_unavailable_value';
         const placeholderSql = `'${unavailablePlaceholder.replace(/'/g, "\\'")}'`;
+        /* some connectors write the same "unchanged" marker as a java object instead
+           (e.g. java.lang.Object@b0e1d6c, the hash changes between connector restarts), so it's matched by pattern */
+        const unavailablePatterns = params.airbyteConfig.unavailableValuePatterns || ['^java\\.lang\\.Object@[0-9a-f]+$'];
+        const placeholderPatternSql = unavailablePatterns.length > 0 ?
+            `'${unavailablePatterns.join('|').replace(/\\/g, '\\\\').replace(/'/g, "\\'")}'` :
+            null;
+        /* true when the string expression s is a placeholder */
+        const isPlaceholderValueSql = s => placeholderPatternSql ?
+            `(${s} = ${placeholderSql} OR REGEXP_CONTAINS(${s}, ${placeholderPatternSql}))` :
+            `${s} = ${placeholderSql}`;
         const placeholderKeys = mergeKeys.filter(k =>
             !k.historic && !isArrayKey(k) &&
             (k.valueMappings || !k.dataType || k.dataType === 'string' || k.dataType === 'json'));
         const isPlaceholderSql = k => (k.dataType === 'json' && !k.valueMappings) ?
-            `JSON_VALUE(\`${outName(k)}\`) = ${placeholderSql}` :
-            `\`${outName(k)}\` = ${placeholderSql}`;
+            isPlaceholderValueSql(`JSON_VALUE(\`${outName(k)}\`)`) :
+            isPlaceholderValueSql(`\`${outName(k)}\``);
 
         /* Cast raw columns to match the data type in dataSchema.*/
         function airbyteKeyCast(key) {
@@ -291,7 +301,7 @@ module.exports = (params) => {
                     )`;
                 case 'json':
                     /* keep the placeholder as a json string, otherwise SAFE.PARSE_JSON turns it into NULL and we can't spot it */
-                    return `IF(${s} = ${placeholderSql}, TO_JSON(${placeholderSql}), SAFE.PARSE_JSON(${s}))`;
+                    return `IF(${isPlaceholderValueSql(s)}, TO_JSON(${s}), SAFE.PARSE_JSON(${s}))`;
                 default:
                     return s; // string / undefined
             }
@@ -467,7 +477,9 @@ WITH
   source_data AS (
   /* Read new rows from the Airbyte source, filtered to only partitions after the checkpoint.
      QUALIFY collapses same-(entity, ordering timestamp) duplicates within this batch (e.g. if a full
-     sync and a CDC event for the same entity both land in the same incremental run). */
+     sync and a CDC event for the same entity both land in the same incremental run).
+     writes made in the same database transaction share one _ab_cdc_updated_at, so _ab_cdc_lsn picks
+     the last of them. without it the row kept was arbitrary and could be an earlier state. */
     SELECT
       CAST(${primaryKey} AS STRING) AS \`${primaryKey}\`,
       ${airbyteKeyCastList}
@@ -496,7 +508,7 @@ WITH
       AND _airbyte_extracted_at > extracted_at_checkpoint
     QUALIFY ROW_NUMBER() OVER (
       PARTITION BY CAST(${primaryKey} AS STRING), ${orderByUpdatedAt ? `COALESCE(TIMESTAMP(updated_at), TIMESTAMP(LEFT(_ab_cdc_updated_at, 26)))` : `cdc_updated_at`}
-      ORDER BY _airbyte_extracted_at DESC
+      ORDER BY _airbyte_extracted_at DESC, SAFE_CAST(_ab_cdc_lsn AS BIGNUMERIC) DESC
     ) = 1
   ),
 

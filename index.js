@@ -101,6 +101,7 @@ module.exports = (params) => {
             tableSuffix: '_airbyte', // Suffix for Airbyte output tables (to distinguish from dfe-analytics)
             defaultPrimaryKeyField: 'id', // Default primary key field name (can be overridden per entity via tableSchema.primaryKey)
             unavailableValuePlaceholder: '__debezium_unavailable_value', // what debezium sends for big columns that didn't change, gets swapped for the previous value in the version tables
+            unavailableValuePatterns: ['^java\\.lang\\.Object@[0-9a-f]+$'], // regexes for other "didn't change" markers, handled the same way (some connectors write the debezium marker as a java object)
             fieldUpdatesIncludeEntityColumns: false, // if true, airbyte field updates tables also get the entity's columns (like the legacy ones)
 
         },
