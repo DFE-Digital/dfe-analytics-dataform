@@ -10,6 +10,7 @@
   by closing the last live version (valid_to / is_current / is_deleted / deleted_at). No INSERT needed.
 
 */
+const parameterFunctions = require("./parameter_functions");
 
 /* Shared naming/reference helper */
 function reconciliationNames(params, entitySchema) {
@@ -210,7 +211,9 @@ WHERE
 module.exports = (params) => {
   if (!params.enableAirbyteSource || !params.airbyteReconciliation.enabled) return null;
 
-  return params.dataSchema.map(entitySchema => {
+  return params.dataSchema
+  .filter(entitySchema => !parameterFunctions.isDedupedSyncMode(params, entitySchema))
+  .map(entitySchema => {
     const names = reconciliationNames(params, entitySchema);
 
     publish(names.fullRefreshesTableName, {

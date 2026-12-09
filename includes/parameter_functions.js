@@ -31,6 +31,7 @@ const validTopLevelParameters = ['eventSourceName',
     'airbyteConfig',
     'airbyteHeartbeat',
     'hasTimestamps',
+    'airbyteSyncMode',
     'airbyteReconciliation',
     'enabledAirbyteLegacyMerge',
     'airbyteLegacyMergeCutoff',
@@ -49,7 +50,8 @@ const validDataSchemaTableParameters = ['entityTableName',
     'hasTimestamps',
     'versionOrderBy',
     'includeLegacyHistory',
-    'auditableType'
+    'auditableType',
+    'airbyteSyncMode'
 ];
 const validCustomEventSchemaEventParameters = ['eventType',
     'description',
@@ -97,6 +99,8 @@ const invalidCustomEventTypes = ['create_entity',
     'web_request'
 ];
 
+const validSyncModes = ['incremental_append', 'incremental_append_deduped'];
+
 function validateParams(params) {
     Object.keys(params).forEach(key => {
         if (!validTopLevelParameters.includes(key)) {
@@ -140,6 +144,12 @@ function validateParams(params) {
         // Read as `!== false` when deciding whether to merge legacy history, so a quoted "false" would silently keep the merge on
         if (tableSchema.includeLegacyHistory !== undefined && typeof tableSchema.includeLegacyHistory !== 'boolean') {
             throw new Error(`includeLegacyHistory for the ${tableSchema.entityTableName} table must be a boolean value (true or false), not "${tableSchema.includeLegacyHistory}".`);
+        }
+        if (entity.syncMode !== undefined && !validSyncModes.includes(entity.syncMode)) {
+            throw new Error(`syncMode for entity '${entity.entityTableName}' must be one of ...`);
+        }
+        if (isDedupedSyncMode(params, entity) && entity.auditableType) {
+            throw new Error(`Entity '${entity.entityTableName}' has syncMode 'incremental_append_deduped', so it has no version table and auditableType cannot be set.`);
         }
         tableSchema.keys.forEach(key => {
             Object.keys(key).forEach(param => {
@@ -254,6 +264,10 @@ function validateParams(params) {
             throw new Error(`versionOrderBy must be 'updated_at' or 'cdc', not "${params.versionOrderBy}".`);
         }
 
+        if (params.syncMode !== undefined && !validSyncModes.includes(params.syncMode)) {
+            throw new Error(`syncMode must be one of ${validSyncModes.join(', ')}, not "${params.syncMode}".`);
+        }
+
         // Validate dataSchema has required fields for Airbyte
         params.dataSchema.forEach(entity => {
             if (!entity.entityTableName) {
@@ -269,6 +283,13 @@ function validateParams(params) {
             // because hasTimestamps isn't resolved per entity until setDefaultSchemaParameters runs
             if (entity.versionOrderBy !== undefined && !['updated_at', 'cdc'].includes(entity.versionOrderBy)) {
                 throw new Error(`versionOrderBy for entity '${entity.entityTableName}' must be 'updated_at' or 'cdc', not "${entity.versionOrderBy}".`);
+            }
+            if (entity.syncMode !== undefined && !validSyncModes.includes(entity.syncMode)) {
+                throw new Error(`syncMode for entity '${entity.entityTableName}' must be one of ${validSyncModes.join(', ')}, not "${entity.syncMode}".`);
+            }
+            // Audit linkage writes onto the version table, which deduped entities don't have
+            if (isDedupedSyncMode(params, entity) && entity.auditableType) {
+                throw new Error(`Entity '${entity.entityTableName}' has syncMode 'incremental_append_deduped', so it has no version table and auditableType cannot be set.`);
             }
         });
     }
@@ -334,7 +355,13 @@ function validateParams(params) {
 
 // Whether pre-cutoff history from the legacy <entity>_version_<source> table should be merged into this entity's Airbyte version table
 function airbyteLegacyMergeEnabledFor(params, tableSchema) {
-    return params.enabledAirbyteLegacyMerge === true && tableSchema.includeLegacyHistory !== false;
+    return params.enabledAirbyteLegacyMerge === true &&
+        tableSchema.includeLegacyHistory !== false &&
+        !isDedupedSyncMode(params, tableSchema);
+}
+
+function isDedupedSyncMode(params, tableSchema) {
+    return (tableSchema.syncMode || params.syncMode) === 'incremental_append_deduped';
 }
 
 function setDefaultSchemaParameters(params) {
@@ -442,5 +469,6 @@ module.exports = {
     attributionParamFields,
     attributionParamFieldMetadata,
     getKeyColumns,
-    airbyteLegacyMergeEnabledFor
+    airbyteLegacyMergeEnabledFor,
+    isDedupedSyncMode
 }

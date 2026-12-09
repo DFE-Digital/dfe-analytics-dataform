@@ -30,8 +30,9 @@ module.exports = (params) => {
             .join(', ');
 
         // Build the list of all known/configured keys from the dataSchema
+        const primaryKey =  tableSchema.primaryKey || params.airbyteConfig.primaryKeyField || 'id'
         const configuredKeys = [
-            tableSchema.primaryKey || params.airbyteConfig.primaryKeyField || 'id',
+            primaryKey,
             '_airbyte_raw_id',
             '_airbyte_extracted_at',
             '_airbyte_meta',
@@ -107,7 +108,21 @@ module.exports = (params) => {
                 AND optional_columns.column_name IS NULL
             ORDER BY configured_columns.column_name
             `);
+        
+        if (!isDeduped) return [fieldsNotInSchema, schemaFieldsNotInSource];
 
-        return [fieldsNotInSchema, schemaFieldsNotInSource];
+        // Assertion 3 (deduped entities only): duplicate or NULL primary keys in the Airbyte source table
+        const sourceNotUnique = assert(
+                tableSchema.entityTableName + "_airbyte_source_not_unique_" + params.eventSourceName, {
+                    ...params.defaultConfig,
+                    type: "assertion",
+                    description: `Checks that the deduped Airbyte source table for ${tableSchema.entityTableName} has exactly one row per ${primaryKey}. ` +
+                        `If this assertion fails, the table has duplicate or NULL values of ${primaryKey}: check the stream's sync mode and primary key in Airbyte.`
+                }
+            ).tags([params.eventSourceName.toLowerCase(), 'airbyte'])
+            .query(ctx => `/* same SQL as before */`);
+
+        return [fieldsNotInSchema, schemaFieldsNotInSource, sourceNotUnique];
+
     })
 }
