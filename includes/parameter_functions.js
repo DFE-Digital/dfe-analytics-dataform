@@ -145,12 +145,6 @@ function validateParams(params) {
         if (tableSchema.includeLegacyHistory !== undefined && typeof tableSchema.includeLegacyHistory !== 'boolean') {
             throw new Error(`includeLegacyHistory for the ${tableSchema.entityTableName} table must be a boolean value (true or false), not "${tableSchema.includeLegacyHistory}".`);
         }
-        if (entity.airbyteSyncMode !== undefined && !validSyncModes.includes(entity.airbyteSyncMode)) {
-            throw new Error(`airbyteSyncMode for entity '${entity.entityTableName}' must be one of ...`);
-        }
-        if (isDedupedSyncMode(params, entity) && entity.auditableType) {
-            throw new Error(`Entity '${entity.entityTableName}' has airbyteSyncMode 'incremental_append_deduped', so it has no version table and auditableType cannot be set.`);
-        }
         tableSchema.keys.forEach(key => {
             Object.keys(key).forEach(param => {
                 if (!validDataSchemaKeyParameters.includes(param)) {

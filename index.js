@@ -93,7 +93,7 @@ module.exports = (params) => {
 
         enableAirbyteSource: false, // Master switch for Airbyte processing
         hasTimestamps: true, // global default; set to false for non-Rails services without created_at/updated_at
-        versionOrderBy: null, // 'updated_at' or 'cdc'; null uses updated_at for entities with timestamps, cdc otherwise,
+        versionOrderBy: null, // 'updated_at' or 'cdc'; null uses updated_at for entities with timestamps, cdc otherwise
         airbyteSyncMode: 'incremental_append', // sync mode from Airbyte, 'incremental_append' or 'incremental_append_deduped'; Set to 'incremental_append_deduped' for services whose Airbyte streams use Incremental Append + Deduped. Can be overridden per entity in dataSchema.
 
         airbyteConfig: {

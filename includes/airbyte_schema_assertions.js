@@ -30,9 +30,8 @@ module.exports = (params) => {
             .join(', ');
 
         // Build the list of all known/configured keys from the dataSchema
-        const primaryKey =  tableSchema.primaryKey || params.airbyteConfig.primaryKeyField || 'id'
         const configuredKeys = [
-            primaryKey,
+            tableSchema.primaryKey || params.airbyteConfig.primaryKeyField || 'id',
             '_airbyte_raw_id',
             '_airbyte_extracted_at',
             '_airbyte_meta',
@@ -108,7 +107,7 @@ module.exports = (params) => {
                 AND optional_columns.column_name IS NULL
             ORDER BY configured_columns.column_name
             `);
-        
+
         return [fieldsNotInSchema, schemaFieldsNotInSource];
     })
 }
