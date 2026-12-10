@@ -145,11 +145,11 @@ function validateParams(params) {
         if (tableSchema.includeLegacyHistory !== undefined && typeof tableSchema.includeLegacyHistory !== 'boolean') {
             throw new Error(`includeLegacyHistory for the ${tableSchema.entityTableName} table must be a boolean value (true or false), not "${tableSchema.includeLegacyHistory}".`);
         }
-        if (entity.syncMode !== undefined && !validSyncModes.includes(entity.syncMode)) {
-            throw new Error(`syncMode for entity '${entity.entityTableName}' must be one of ...`);
+        if (entity.airbyteSyncMode !== undefined && !validSyncModes.includes(entity.airbyteSyncMode)) {
+            throw new Error(`airbyteSyncMode for entity '${entity.entityTableName}' must be one of ...`);
         }
         if (isDedupedSyncMode(params, entity) && entity.auditableType) {
-            throw new Error(`Entity '${entity.entityTableName}' has syncMode 'incremental_append_deduped', so it has no version table and auditableType cannot be set.`);
+            throw new Error(`Entity '${entity.entityTableName}' has airbyteSyncMode 'incremental_append_deduped', so it has no version table and auditableType cannot be set.`);
         }
         tableSchema.keys.forEach(key => {
             Object.keys(key).forEach(param => {
@@ -264,8 +264,8 @@ function validateParams(params) {
             throw new Error(`versionOrderBy must be 'updated_at' or 'cdc', not "${params.versionOrderBy}".`);
         }
 
-        if (params.syncMode !== undefined && !validSyncModes.includes(params.syncMode)) {
-            throw new Error(`syncMode must be one of ${validSyncModes.join(', ')}, not "${params.syncMode}".`);
+        if (params.airbyteSyncMode !== undefined && !validSyncModes.includes(params.airbyteSyncMode)) {
+            throw new Error(`airbyteSyncMode must be one of ${validSyncModes.join(', ')}, not "${params.airbyteSyncMode}".`);
         }
 
         // Validate dataSchema has required fields for Airbyte
@@ -284,12 +284,12 @@ function validateParams(params) {
             if (entity.versionOrderBy !== undefined && !['updated_at', 'cdc'].includes(entity.versionOrderBy)) {
                 throw new Error(`versionOrderBy for entity '${entity.entityTableName}' must be 'updated_at' or 'cdc', not "${entity.versionOrderBy}".`);
             }
-            if (entity.syncMode !== undefined && !validSyncModes.includes(entity.syncMode)) {
-                throw new Error(`syncMode for entity '${entity.entityTableName}' must be one of ${validSyncModes.join(', ')}, not "${entity.syncMode}".`);
+            if (entity.airbyteSyncMode !== undefined && !validSyncModes.includes(entity.airbyteSyncMode)) {
+                throw new Error(`airbyteSyncMode for entity '${entity.entityTableName}' must be one of ${validSyncModes.join(', ')}, not "${entity.airbyteSyncMode}".`);
             }
             // Audit linkage writes onto the version table, which deduped entities don't have
             if (isDedupedSyncMode(params, entity) && entity.auditableType) {
-                throw new Error(`Entity '${entity.entityTableName}' has syncMode 'incremental_append_deduped', so it has no version table and auditableType cannot be set.`);
+                throw new Error(`Entity '${entity.entityTableName}' has airbyteSyncMode 'incremental_append_deduped', so it has no version table and auditableType cannot be set.`);
             }
         });
     }
@@ -361,7 +361,7 @@ function airbyteLegacyMergeEnabledFor(params, tableSchema) {
 }
 
 function isDedupedSyncMode(params, tableSchema) {
-    return (tableSchema.syncMode || params.syncMode) === 'incremental_append_deduped';
+    return (tableSchema.airbyteSyncMode || params.airbyteSyncMode) === 'incremental_append_deduped';
 }
 
 function setDefaultSchemaParameters(params) {
