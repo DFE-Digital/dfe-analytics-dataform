@@ -16,15 +16,18 @@ module.exports = (params) => {
           tableSchema.entityTableName +
           "_airbyte_data_not_fresh_" +
           params.eventSourceName, {
-          ...params.defaultConfig
+          ...params.defaultConfig,
+          description: "Fails if Airbyte has not delivered any rows to the " + tableSchema.entityTableName +
+            " source table in the last " + tableSchema.dataFreshnessDays + " day(s), or if the table is empty."
         }
         ).tags([params.eventSourceName.toLowerCase(),  'airbyte'])
           .query(ctx =>
-            "SELECT MAX(CAST(updated_at AS TIMESTAMP)) AS last_updated_at FROM " +
+            "SELECT '" + tableSchema.entityTableName + "' AS entity_table_name, COUNT(*) AS rows_extracted_in_window FROM " +
                         "`" + params.bqProjectName + "." + params.airbyteConfig.datasetName + "." + tableSchema.entityTableName + "`" +
-                        " HAVING last_updated_at < TIMESTAMP_SUB(CURRENT_TIMESTAMP, INTERVAL " +
+                        " WHERE _airbyte_extracted_at >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL " +
                         tableSchema.dataFreshnessDays +
-                        " DAY)"
+                        " DAY)" +
+                        " HAVING COUNT(*) = 0"
           )
       }
     })
