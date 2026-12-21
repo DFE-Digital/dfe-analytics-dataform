@@ -312,8 +312,12 @@ module.exports = (params) => {
            is STRING at the event-stream layer whatever flattened_entity_version presents, so the
            element type is re-asserted here rather than inherited — otherwise the UNION ALL either
            fails on type mismatch or the two sides disagree on element ordering at the seam. */
+        const legacyCol = k => (k.pastKeyNames && !isArrayKey(k)) ?
+        `COALESCE(${[outName(k), ...k.pastKeyNames].map(n => '`' + n + '`').join(', ')})` :
+        '`' + outName(k) + '`';
+        
         const legacyKeyProjection = mergeKeys.map(k => {
-            if (!isArrayKey(k)) return `\`${outName(k)}\``;
+            if (!isArrayKey(k)) return `${legacyCol(k)} AS \`${outName(k)}\``;
             const elemType = arrayElementType(k);
             const elements = arrayElements('`' + outName(k) + '`', elemType);
             return `${canonicalArray(elements, k.preserveArrayOrder === true)} AS \`${outName(k)}\``;
@@ -327,9 +331,12 @@ module.exports = (params) => {
             if (k.valueMappings) return 'STRING';
             return BQ_TYPES[k.dataType] || 'STRING';
         };
-        const legacyTemplateCols = mergeKeys
-            .map(k => `CAST(NULL AS ${legacyColType(k)}) AS \`${outName(k)}\``)
-            .join(', ');
+        const legacyTemplateNames = new Set();
+        const legacyTemplateCols = mergeKeys.flatMap(k =>
+            [outName(k), ...(isArrayKey(k) ? [] : (k.pastKeyNames || []))]
+                .filter(n => !legacyTemplateNames.has(n) && legacyTemplateNames.add(n))
+                .map(n => `CAST(NULL AS ${legacyColType(k)}) AS \`${n}\``)
+        ).join(', ');
 
         /* Legacy timestamp projection. merged_full_history selects by name, so order here is cosmetic.
            Ordering by updated_at: updated_at is the ordering column, and legacy valid_from is carried

@@ -119,13 +119,17 @@ module.exports = (params) => {
            the same column names (the version model unions the two), only array keys need casting to
            their element type and sorting the same way the version model does it, so they come out in
            the same format as the rest of the table */
+        const legacyCol = k => (k.pastKeyNames && !isArrayKey(k)) ?
+        `COALESCE(${[outName(k), ...k.pastKeyNames].map(n => '`' + n + '`').join(', ')})` :
+        '`' + outName(k) + '`';
+        
         const legacyDataStructSql = trackedKeys.map(k => {
             const col = outName(k);
             const valueSql = isArrayKey(k) ?
                 `TO_JSON_STRING(ARRAY(SELECT x FROM UNNEST(ARRAY(SELECT SAFE_CAST(v AS ${arrayElementType(k)}) FROM UNNEST(\`${col}\`) AS v)) AS x WHERE x IS NOT NULL ORDER BY x))` :
                 k.dataType === 'json' ?
-                `TO_JSON_STRING(\`${col}\`)` :
-                `CAST(\`${col}\` AS STRING)`;
+                `TO_JSON_STRING(${legacyCol(k)})` :
+                `CAST(${legacyCol(k)} AS STRING)`;
             return `STRUCT('${col}' AS key, ${valueSql} AS value)`;
         }).join(',\n      ');
 
@@ -137,9 +141,12 @@ module.exports = (params) => {
             if (k.valueMappings) return 'STRING';
             return legacyScalarTypes[k.dataType] || 'STRING';
         };
-        const legacyTemplateCols = trackedKeys
-            .map(k => `CAST(NULL AS ${legacyColType(k)}) AS \`${outName(k)}\``)
-            .join(', ');
+        const legacyTemplateNames = new Set();
+        const legacyTemplateCols = trackedKeys.flatMap(k =>
+            [outName(k), ...(isArrayKey(k) ? [] : (k.pastKeyNames || []))]
+                .filter(n => !legacyTemplateNames.has(n) && legacyTemplateNames.add(n))
+                .map(n => `CAST(NULL AS ${legacyColType(k)}) AS \`${n}\``)
+        ).join(', ');
 
         return publish(tableName, {
                 ...params.defaultConfig,
