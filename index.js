@@ -1,4 +1,4 @@
-const version = "2.5.6";
+const version = "2.5.9";
 
 const parameterFunctions = require("./includes/parameter_functions");
 
@@ -42,6 +42,9 @@ const airbyteEntityDataNotFresh = require("./includes/airbyte_entity_data_not_fr
 const airbyteReconciliation = require("./includes/airbyte_reconciliation");
 const airbyteEntityFieldUpdates = require("./includes/airbyte_entity_field_updates");
 const airbyteEnumMappingAssertions = require("./includes/airbyte_enum_mapping_assertions");
+const airbyteAudits = require("./includes/airbyte_audits");
+const auditedWebRequests = require("./includes/audited_web_requests");
+const airbyteLegacyEntityVersionDeclarations = require("./includes/airbyte_legacy_entity_version_declarations");
 
 module.exports = (params) => {
     // Set default values of parameters if parameters with the same name have not been passed to dfeAnalyticsDataform()
@@ -89,33 +92,43 @@ module.exports = (params) => {
         }], // an array of day or date ranges between which some assertions will be disabled if other parameters are set to disable them. Each range is a hash containing either the integer values fromDay, fromMonth, toDay and toMonth *or* the date values fromDate and toDate. Defaults to an approximation to school holidays each year.
 
         enableAirbyteSource: false, // Master switch for Airbyte processing
-        hasTimestamps: true,       // global default; set to false for non-Rails services without created_at/updated_at
+        hasTimestamps: true, // global default; set to false for non-Rails services without created_at/updated_at
+        versionOrderBy: null, // 'updated_at' or 'cdc'; null uses updated_at for entities with timestamps, cdc otherwise
 
         airbyteConfig: {
             datasetName: null, // name of the BigQuery dataset that Airbyte streams data into
             tablePrefix: '', // prefix for Airbyte table names (e.g., '_airbyte_raw_')
             tableSuffix: '_airbyte', // Suffix for Airbyte output tables (to distinguish from dfe-analytics)
             defaultPrimaryKeyField: 'id', // Default primary key field name (can be overridden per entity via tableSchema.primaryKey)
-            
+            unavailableValuePlaceholder: '__debezium_unavailable_value', // what debezium sends for big columns that didn't change, gets swapped for the previous value in the version tables
+            fieldUpdatesIncludeEntityColumns: false, // if true, airbyte field updates tables also get the entity's columns (like the legacy ones)
+
         },
 
         enabledAirbyteLegacyMerge: false,
         airbyteLegacyMergeCutoff: null,
 
         airbyteHeartbeat: {
-                freshnessHours: 12, // Number of hours to wait before triggering an assertion failure, if no new data has been received from Airbyte
-                datasetName: null, // name of the BigQuery dataset for heartbeat data.
-                tableName: 'airbyte_heartbeat', // name of the heartbeat table
-                disableFreshnessCheckDuringRange: false // Boolean. If true, disables the heartbeat freshness check assertion during the date ranges specified in assertionDisableDuringDateRanges
+            freshnessHours: 12, // Number of hours to wait before triggering an assertion failure, if no new data has been received from Airbyte
+            datasetName: null, // name of the BigQuery dataset for heartbeat data.
+            tableName: 'airbyte_heartbeat', // name of the heartbeat table
+            disableFreshnessCheckDuringRange: false // Boolean. If true, disables the heartbeat freshness check assertion during the date ranges specified in assertionDisableDuringDateRanges
         },
 
         airbyteReconciliation: {
-                enabled: false,                       // opt-in, like enableAirbyteSource itself
-                minLiveFraction: 0.8,                 // snapshot mass threshold vs live rows
-                maxDeleteFraction: 0.2,               // circuit breaker trip level
-                minSnapshotAgeMinutes: 60,            // in-flight snapshot guard
-                detectionWindowDays: 7,               // raw-table scan window (partition pruning)
-                forceReconcileSnapshotLsn: null       // one-shot guard override; set, run, remove
+            enabled: false, // opt-in, like enableAirbyteSource itself
+            minLiveFraction: 0.8, // snapshot mass threshold vs live rows
+            maxDeleteFraction: 0.2, // circuit breaker trip level
+            minSnapshotAgeMinutes: 60, // in-flight snapshot guard
+            detectionWindowDays: 7, // raw-table scan window (partition pruning)
+            forceReconcileSnapshotLsn: null // one-shot guard override; set, run, remove
+        },
+
+        airbyteAudit: {
+                enabled: false,                    // opt-in
+                auditsTableName: 'audit',           // name of the raw Airbyte-synced audits table (falls back to 'audits' if not set — see airbyte_audits.js)
+                matchToleranceSeconds: 5,           // max distance between version.valid_from and audit.created_at to count as a match
+                backfill: false              // one-shot: link from the cutoff; set, run, remove
         },
 
         ...params
@@ -129,6 +142,14 @@ module.exports = (params) => {
         detectionWindowDays: 7,
         forceReconcileSnapshotLsn: null,
         ...(params.airbyteReconciliation)
+    };
+
+    params.airbyteAudit = {
+        enabled: false,
+        auditsTableName: 'audit',
+        matchToleranceSeconds: 5,
+        backfill: false,
+        ...(params.airbyteAudit)
     };
 
     // If disabled is true, stop right here, return no action definitions, and don't try to validate parameters
@@ -152,7 +173,7 @@ module.exports = (params) => {
         customEventDataNotFresh: customEventDataNotFresh(params),
         dfeAnalyticsConfiguration: dfeAnalyticsConfiguration(params),
         version
-        };
+    };
 
     // EXISTING: dfe-analytics processing
     // Publish and return datasets - assertions first for quick access in the Dataform UI
@@ -205,7 +226,10 @@ module.exports = (params) => {
             airbyteSchemaAssertions: airbyteSchemaAssertions(params),
             airbyteReconciliation: airbyteReconciliation(params),
             airbyteEntityFieldUpdates: airbyteEntityFieldUpdates(params),
-            airbyteEnumMappingAssertions: airbyteEnumMappingAssertions(params)
+            airbyteEnumMappingAssertions: airbyteEnumMappingAssertions(params),
+            airbyteAudits: airbyteAudits(params),
+            auditedWebRequests: auditedWebRequests(params),
+            airbyteLegacyEntityVersionDeclarations: airbyteLegacyEntityVersionDeclarations(params)
         });
     }
 

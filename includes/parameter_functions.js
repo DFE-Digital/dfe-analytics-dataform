@@ -33,7 +33,9 @@ const validTopLevelParameters = ['eventSourceName',
     'hasTimestamps',
     'airbyteReconciliation',
     'enabledAirbyteLegacyMerge',
-    'airbyteLegacyMergeCutoff'
+    'airbyteLegacyMergeCutoff',
+    'airbyteAudit',
+    'versionOrderBy'
 ];
 const validDataSchemaTableParameters = ['entityTableName',
     'description',
@@ -44,7 +46,10 @@ const validDataSchemaTableParameters = ['entityTableName',
     'dataFreshnessDisableDuringRange',
     'materialisation',
     'expirationDays',
-    'hasTimestamps'
+    'hasTimestamps',
+    'versionOrderBy',
+    'includeLegacyHistory',
+    'auditableType'
 ];
 const validCustomEventSchemaEventParameters = ['eventType',
     'description',
@@ -131,6 +136,10 @@ function validateParams(params) {
         }
         if (tableSchema.expirationDays > params.expirationDays) {
             throw new Error(`${tableSchema.expirationDays} day data retention schedule set in expirationDays for the ${tableSchema.entityTableName} table would result in a longer data retention schedule than the top level expirationDays parameter (${params.expirationDays} days), so would do nothing. Set it to a shorter time period, or do not set it all.`)
+        }
+        // Read as `!== false` when deciding whether to merge legacy history, so a quoted "false" would silently keep the merge on
+        if (tableSchema.includeLegacyHistory !== undefined && typeof tableSchema.includeLegacyHistory !== 'boolean') {
+            throw new Error(`includeLegacyHistory for the ${tableSchema.entityTableName} table must be a boolean value (true or false), not "${tableSchema.includeLegacyHistory}".`);
         }
         tableSchema.keys.forEach(key => {
             Object.keys(key).forEach(param => {
@@ -240,6 +249,11 @@ function validateParams(params) {
             throw new Error(`hasTimestamps must be a boolean value (true or false), not "${params.hasTimestamps}".`);
         }
 
+        // null is the index.js default and means "use the per-entity default"
+        if (params.versionOrderBy != null && !['updated_at', 'cdc'].includes(params.versionOrderBy)) {
+            throw new Error(`versionOrderBy must be 'updated_at' or 'cdc', not "${params.versionOrderBy}".`);
+        }
+
         // Validate dataSchema has required fields for Airbyte
         params.dataSchema.forEach(entity => {
             if (!entity.entityTableName) {
@@ -249,7 +263,12 @@ function validateParams(params) {
                 throw new Error(`Entity '${entity.entityTableName}' must have 'keys' defined for Airbyte processing`);
             }
             if (entity.hasTimestamps !== undefined && typeof entity.hasTimestamps !== 'boolean') {
-        throw new Error(`hasTimestamps for entity '${entity.entityTableName}' must be a boolean value (true or false), not "${entity.hasTimestamps}".`);
+                throw new Error(`hasTimestamps for entity '${entity.entityTableName}' must be a boolean value (true or false), not "${entity.hasTimestamps}".`);
+            }
+            // The 'updated_at' requires hasTimestamps check lives in airbyte_entity_version.js,
+            // because hasTimestamps isn't resolved per entity until setDefaultSchemaParameters runs
+            if (entity.versionOrderBy !== undefined && !['updated_at', 'cdc'].includes(entity.versionOrderBy)) {
+                throw new Error(`versionOrderBy for entity '${entity.entityTableName}' must be 'updated_at' or 'cdc', not "${entity.versionOrderBy}".`);
             }
         });
     }
@@ -268,12 +287,54 @@ function validateParams(params) {
         }
     }
 
+    if (params.airbyteAudit !== undefined) {
+        if (typeof params.airbyteAudit !== 'object' || params.airbyteAudit === null) {
+            throw new Error(`airbyteAudit must be an object, not "${params.airbyteAudit}".`);
+        }
+        if (params.airbyteAudit.enabled !== undefined && typeof params.airbyteAudit.enabled !== 'boolean') {
+            throw new Error(`airbyteAudit.enabled must be a boolean, not "${params.airbyteAudit.enabled}".`);
+        }
+        if (params.airbyteAudit.enabled) {
+            if (!params.enableAirbyteSource) {
+                throw new Error(`airbyteAudit.enabled is true but enableAirbyteSource is false.`);
+            }
+            if (params.airbyteAudit.matchToleranceSeconds !== undefined &&
+                !(Number.isInteger(params.airbyteAudit.matchToleranceSeconds) && params.airbyteAudit.matchToleranceSeconds > 0)) {
+                throw new Error(`airbyteAudit.matchToleranceSeconds must be a positive integer.`);
+            }
+            if (params.airbyteAudit.backfill !== undefined && typeof params.airbyteAudit.backfill !== 'boolean') {
+                throw new Error(`airbyteAudit.backfill must be a boolean, not "${params.airbyteAudit.backfill}".`);
+            }
+
+            const railsClassName = /^[A-Z][A-Za-z0-9]*(::[A-Z][A-Za-z0-9]*)*$/;
+            params.dataSchema.forEach(entitySchema => {
+                const t = entitySchema.auditableType;
+                if (t === undefined || t === null) return; // entity not opted in
+                if (typeof t !== 'string' || !railsClassName.test(t)) {
+                throw new Error(
+                    `auditableType for ${entitySchema.entityTableName} must be a Rails class name ` +
+                    `(e.g. "ApplicationChoice" or "Admin::User"), not "${t}".`
+                );
+                }
+            });
+
+            if (!params.dataSchema.some(e => e.auditableType)) {
+                throw new Error(`airbyteAudit.enabled is true but no dataSchema entity sets auditableType, so no audit linkage would be generated.`);
+            }
+        }
+    }
+
     // Read as `=== true` in the Airbyte version model, so a non-boolean would silently disable the merge
     if (params.enabledAirbyteLegacyMerge !== undefined && typeof params.enabledAirbyteLegacyMerge !== 'boolean') {
         throw new Error(`enabledAirbyteLegacyMerge must be a boolean value (true or false), not "${params.enabledAirbyteLegacyMerge}".`);
     }
 
     return params;
+}
+
+// Whether pre-cutoff history from the legacy <entity>_version_<source> table should be merged into this entity's Airbyte version table
+function airbyteLegacyMergeEnabledFor(params, tableSchema) {
+    return params.enabledAirbyteLegacyMerge === true && tableSchema.includeLegacyHistory !== false;
 }
 
 function setDefaultSchemaParameters(params) {
@@ -380,5 +441,6 @@ module.exports = {
     dateRangesToDisableAssertionsNow,
     attributionParamFields,
     attributionParamFieldMetadata,
-    getKeyColumns
+    getKeyColumns,
+    airbyteLegacyMergeEnabledFor
 }
