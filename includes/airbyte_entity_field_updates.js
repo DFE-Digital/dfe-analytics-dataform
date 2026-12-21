@@ -26,6 +26,7 @@
      Every other comparison is unchanged: legacy vs legacy before the seam, Airbyte vs Airbyte after.
      Because both sides of the seam come from legacy, new_value on a seam row is the legacy value, so
      fields stored differently in Airbyte (e.g. codes vs labels) show the legacy form on that row.
+   - Keys added after the legacy freeze read as NULL on the legacy side of the seam.
 */
 
 const data_functions = require("./data_functions");
@@ -127,6 +128,18 @@ module.exports = (params) => {
                 `CAST(\`${col}\` AS STRING)`;
             return `STRUCT('${col}' AS key, ${valueSql} AS value)`;
         }).join(',\n      ');
+
+        /* keys added after the legacy freeze don't exist in the legacy table, so legacy_source lines it
+           up by name against this typed NULL template. Types must match the version model's legacyColType */
+        const legacyScalarTypes = { boolean: 'BOOL', integer: 'INT64', float: 'FLOAT64', timestamp: 'TIMESTAMP', date: 'DATE', json: 'JSON', string: 'STRING' };
+        const legacyColType = k => {
+            if (isArrayKey(k)) return k.dataType === 'integer_array' ? 'ARRAY<INT64>' : 'ARRAY<STRING>';
+            if (k.valueMappings) return 'STRING';
+            return legacyScalarTypes[k.dataType] || 'STRING';
+        };
+        const legacyTemplateCols = trackedKeys
+            .map(k => `CAST(NULL AS ${legacyColType(k)}) AS \`${outName(k)}\``)
+            .join(', ');
 
         return publish(tableName, {
                 ...params.defaultConfig,
@@ -248,6 +261,12 @@ ${legacySeam ? `versions_with_field_arrays_before_seam_swap` : `versions_with_fi
   )
 ),
 ${legacySeam ? `
+legacy_source AS (
+  SELECT ${legacyTemplateCols} FROM (SELECT 1) WHERE FALSE
+  FULL OUTER UNION ALL BY NAME
+  SELECT * FROM ${ctx.ref(legacyModel)}
+),
+
 legacy_versions AS (
   /* the original (unmerged) legacy version table, which still has the echoes */
   SELECT
@@ -255,7 +274,7 @@ legacy_versions AS (
     valid_from,
     [${legacyDataStructSql}] AS legacy_data
   FROM
-    ${ctx.ref(legacyModel)}
+    legacy_source
 ),
 seam_swaps AS (
   /* at the seam, take both sides from the legacy table: the last legacy version, and legacy's echo
