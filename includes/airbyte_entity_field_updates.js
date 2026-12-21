@@ -144,7 +144,7 @@ module.exports = (params) => {
         const legacyTemplateNames = new Set();
         const legacyTemplateCols = trackedKeys.flatMap(k =>
             [outName(k), ...(isArrayKey(k) ? [] : (k.pastKeyNames || []))]
-                .filter(n => !legacyTemplateNames.has(n) && legacyTemplateNames.add(n))
+                .filter(n => !legacyTemplateNames.has(n.toLowerCase()) && legacyTemplateNames.add(n.toLowerCase()))
                 .map(n => `CAST(NULL AS ${legacyColType(k)}) AS \`${n}\``)
         ).join(', ');
 
