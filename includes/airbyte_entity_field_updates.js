@@ -142,7 +142,7 @@ module.exports = (params) => {
             return legacyScalarTypes[k.dataType] || 'STRING';
         };
         const legacyTemplateNames = new Set();
-        const legacyTemplateCols = trackedKeys.flatMap(k =>
+        const legacyTemplateCols = trackedKeys.filter(k => !isArrayKey(k)).flatMap(k =>
             [outName(k), ...(isArrayKey(k) ? [] : (k.pastKeyNames || []))]
                 .filter(n => !legacyTemplateNames.has(n.toLowerCase()) && legacyTemplateNames.add(n.toLowerCase()))
                 .map(n => `CAST(NULL AS ${legacyColType(k)}) AS \`${n}\``)

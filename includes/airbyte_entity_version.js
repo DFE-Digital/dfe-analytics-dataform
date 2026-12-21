@@ -332,9 +332,10 @@ module.exports = (params) => {
             return BQ_TYPES[k.dataType] || 'STRING';
         };
         const legacyTemplateNames = new Set();
-        const legacyTemplateCols = mergeKeys.flatMap(k =>
+        const legacyTemplateCols = mergeKeys.filter(k => !isArrayKey(k)).flatMap(k =>
             [outName(k), ...(isArrayKey(k) ? [] : (k.pastKeyNames || []))]
-                .filter(n => !legacyTemplateNames.has(n.toLowerCase()) && legacyTemplateNames.add(n.toLowerCase()))
+                .filter(n => !legacyTemplateNames.has(n.toLowerCase()) && legacyTemplateNames.add(n.toLowerCase()))
+
                 .map(n => `CAST(NULL AS ${legacyColType(k)}) AS \`${n}\``)
         ).join(', ');
 
