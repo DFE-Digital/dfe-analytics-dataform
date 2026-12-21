@@ -16,8 +16,8 @@
    - other columns vary per entity (defined in dataSchema keys)
   
    Legacy merge:
-   Optionally seeds pre-cutoff version history from the legacy {entityTableName}_version_{eventSourceName}
-   model (from the event-stream / dfe-analytics pipeline via flattened_entity_version).
+   - Optionally seeds pre-cutoff version history from the legacy {entityTableName}_version_{eventSourceName} model (from the event-stream / dfe-analytics pipeline via flattened_entity_version).
+   - The legacy table is frozen, so keys added to dataSchema after the freeze are aligned by name against a typed NULL template (legacy_source) and read as NULL for pre-cutoff versions.
 
    column and injected BEFORE the window functions, so valid_to / is_current /
    version_number recompute across the cutoff seam. Applied on full-refresh only; on incremental
@@ -319,6 +319,18 @@ module.exports = (params) => {
             return `${canonicalArray(elements, k.preserveArrayOrder === true)} AS \`${outName(k)}\``;
         }).join(',\n        ');
 
+        /* The legacy table is frozen, so keys added after the freeze don't exist in it. legacy_source
+        aligns it by name against this typed NULL template, so missing keys read as NULL pre-cutoff.
+        Types mirror flattened_entity_version. */
+        const legacyColType = k => {
+            if (isArrayKey(k)) return k.dataType === 'integer_array' ? 'ARRAY<INT64>' : 'ARRAY<STRING>';
+            if (k.valueMappings) return 'STRING';
+            return BQ_TYPES[k.dataType] || 'STRING';
+        };
+        const legacyTemplateCols = mergeKeys
+            .map(k => `CAST(NULL AS ${legacyColType(k)}) AS \`${outName(k)}\``)
+            .join(', ');
+
         /* Legacy timestamp projection. merged_full_history selects by name, so order here is cosmetic.
            Ordering by updated_at: updated_at is the ordering column, and legacy valid_from is carried
            into updated_at so version boundaries survive the seam.
@@ -523,6 +535,13 @@ ${injectLegacy ? `${dropSeamEchoes ? `
         GROUP BY 1
     ),
 ` : ``}
+
+    legacy_source AS (
+        ${mergeKeys.length ? `SELECT ${legacyTemplateCols} FROM (SELECT 1) WHERE FALSE
+        FULL OUTER UNION ALL BY NAME
+        ` : ``}SELECT * FROM ${ctx.ref(legacyModel)}
+    ),
+
     legacy_data AS (
     SELECT
         \`${primaryKey}\`,
@@ -531,11 +550,9 @@ ${injectLegacy ? `${dropSeamEchoes ? `
         ${legacyTimestampProjection}
         CAST(NULL AS TIMESTAMP) AS deleted_at,
         CAST(NULL AS STRING)     AS _airbyte_raw_id
-        ${auditLinked ? `,
-      request_uuid,
-      CAST(NULL AS STRING) AS audit_id` : ``}
-    FROM ${ctx.ref(legacyModel)}${dropSeamEchoes ? `
-    LEFT JOIN airbyte_first_seen USING (\`${primaryKey}\`)` : ``}
+        ${auditLinked ? `,request_uuid, CAST(NULL AS STRING) AS audit_id` : ``}
+    FROM legacy_source
+    ${dropSeamEchoes ? `LEFT JOIN airbyte_first_seen USING (\`${primaryKey}\`)` : ``}
     WHERE valid_from <= TIMESTAMP("${legacyCutoff}")${dropSeamEchoes ? `
       AND (
         airbyte_first_seen.first_updated_at IS NULL
