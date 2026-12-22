@@ -433,16 +433,16 @@ module.exports = (params) => {
                     rowConditions: ['valid_from <= valid_to OR valid_to IS NULL']
                 }
             })
-            /* Legacy-seeded rows carry a NULL _airbyte_extracted_at by construction, so an entity
-               whose only open version came from legacy contributes nothing to the first subquery.
-               Where every open version is legacy, MAX() over them is NULL, `> NULL` matches no
-               partitions, and the table silently stops ingesting. Fall back to the table-wide
-               maximum, then to the cutoff for the case where no Airbyte row has landed at all. */
+            /* Start from the newest Airbyte row in the whole table, not just the open versions. If the newest
+               row was created and deleted between two runs, its version is already closed, so looking at open
+               versions only would put the checkpoint before it. It would then be re-read every run, and as the
+               MERGE only matches open versions, another copy would be inserted each time.
+               Legacy-seeded rows have a NULL _airbyte_extracted_at, which MAX() ignores. Fall back to the
+               cutoff if no Airbyte row has landed at all. */
             .preOps(ctx => [
                 `DECLARE extracted_at_checkpoint DEFAULT (
                     ${ctx.when(ctx.incremental(), 
                     `SELECT COALESCE(
-                    (SELECT MAX(_airbyte_extracted_at) FROM ${ctx.self()} WHERE valid_to IS NULL),
                     (SELECT MAX(_airbyte_extracted_at) FROM ${ctx.self()}),
                     TIMESTAMP("${legacyEnabled && legacyCutoff ? legacyCutoff : '2026-01-01'}")
                     )`,
