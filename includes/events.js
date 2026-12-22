@@ -103,9 +103,10 @@ event_with_web_request_data AS (
     /* Reconstruct hidden_data with lowercase field names */
     ARRAY(
       SELECT AS STRUCT
-        hd.key AS key,
-        hd.value AS value
-      FROM UNNEST(event.hidden_data) AS hd
+        unnested_hidden_data.key AS key,
+        unnested_hidden_data.value AS value
+      FROM UNNEST(event.hidden_data) AS unnested_hidden_data WITH OFFSET AS hidden_data_offset
+       ORDER BY hidden_data_offset
     ) AS hidden_data,
     event.event_tags, 
     event.entity_table_name,
