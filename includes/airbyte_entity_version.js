@@ -99,7 +99,9 @@ module.exports = (params) => {
 
     const suffix = params.airbyteConfig.tableSuffix || '_airbyte';
 
-    return params.dataSchema.map(entitySchema => {
+    return params.dataSchema
+      .filter(entitySchema => !parameterFunctions.isDedupedSyncMode(params, entitySchema))
+      .map(entitySchema => {
         const tableName = `${entitySchema.entityTableName}_version_${params.eventSourceName}${suffix}`;
         const sourceTable = `\`${params.bqProjectName}.${params.airbyteConfig.datasetName}.${entitySchema.entityTableName}\``;
         const primaryKey = entitySchema.primaryKey || params.airbyteConfig.defaultPrimaryKeyField || 'id';

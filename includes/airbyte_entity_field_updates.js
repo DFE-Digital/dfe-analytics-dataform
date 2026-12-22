@@ -39,7 +39,10 @@ module.exports = (params) => {
 
     const suffix = params.airbyteConfig.tableSuffix || '_airbyte';
 
-    return params.dataSchema.map(tableSchema => {
+    return params.dataSchema
+        // Deduped entities have no version table to build latest from
+        .filter(tableSchema => !parameterFunctions.isDedupedSyncMode(params, tableSchema))
+        .map(tableSchema => {
         const tableName = `${tableSchema.entityTableName}_field_updates_${params.eventSourceName}${suffix}`;
         const versionTableName = `${tableSchema.entityTableName}_version_${params.eventSourceName}${suffix}`;
         const primaryKey = tableSchema.primaryKey || params.airbyteConfig.defaultPrimaryKeyField || 'id';
