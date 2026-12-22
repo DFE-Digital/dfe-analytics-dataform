@@ -74,12 +74,32 @@ dfeAnalyticsDataform({
 
   enableAirbyteSource: true,
   airbyteConfig: {
-    datasetName: "name of the BigQuery dataset that your Airbyte table is located in"
+    datasetName: "name of the BigQuery dataset that your Airbyte table is located in",
+    tableSuffix: "_airbyte", 
+    defaultPrimaryKeyField: "id",
   },
   airbyteHeartbeat: {
     datasetName: "name of the BigQuery dataset that your Airbyte Heartbeat table is located in",
-    tableName: "name of your airbyte_heartbeat table, defaults to airbyte_heartbeat"
-  }
+    tableName: "name of your airbyte_heartbeat table, defaults to airbyte_heartbeat",
+    freshnessHours: 12,
+    disableFreshnessCheckDuringRange: false 
+  },
+
+  hasTimestamps: true,
+  versionOrderBy: null, 
+  airbyteSyncMode: "incremental_append", 
+
+  airbyteReconciliation: { 
+    enabled: false 
+  },
+
+  enabledAirbyteLegacyMerge: false, 
+  airbyteLegacyMergeCutoff: null // required if enabledAirbyteLegacyMerge is true, 'YYYY-MM-DD'
+
+  airbyteAudit: { 
+    enabled: false,
+    auditsTableName: "audit"
+  },
 
   dataSchema: [{
     // ... your existing configuration ...
@@ -158,6 +178,16 @@ In addition to step 13 of the setup instructions, the following Airbyte-related 
 
 ```airbyteLegacyMergeCutoff``` - date string (`'YYY-MM-DD'`). Only legacy rows with `valid_from` on or before this date are included in the merge. Required when `enabledAirbyteLegacyMerge` is `true`. Run as a full refresh the first time to seed the legacy data.
 
+```airbyteSyncMode``` - the sync mode your Airbyte streams use. Either ```'incremental_append'``` or ```'incremental_append_deduped'```. Defaults to ```'incremental_append'``` if not specified. Can be overridden per entity by setting ```airbyteSyncMode``` in ```dataSchema```. Any other value causes a compilation error.
+- ```'incremental_append'``` - Airbyte keeps a new row for every change, so full version history is built.
+- ```'incremental_append_deduped'``` - Airbyte keeps only the latest row per primary key, so there is no history to build from. For entities using this mode, the following are **not** generated:
+  - ```{entity}_version_{eventSourceName}_airbyte```
+  - ```{entity}_latest_{eventSourceName}_airbyte```
+  - ```{entity}_field_updates_{eventSourceName}_airbyte```
+  - ```airbyteReconciliation``` tables and operations for that entity
+  - legacy history merge (```enabledAirbyteLegacyMerge``` and ```includeLegacyHistory``` are ignored for that entity)
+  - ```auditableType``` cannot be set on a deduped entity, because audit linkage writes to the version table. Doing so causes a compilation error. The ```_airbyte_data_not_fresh_``` assertion and the heartbeat freshness assertion still run. Query the Airbyte source table in ```airbyteConfig.datasetName``` directly for the current state of deduped entities.
+
 When the legacy merge is on, the Airbyte ```_field_updates_``` tables handle the point where each entity moves from legacy to Airbyte versions (its first Airbyte version) differently from every other comparison. Legacy and Airbyte store some values differently (e.g. ```NULL``` vs ```''```, or codes vs labels), so comparing the last legacy version directly with the first Airbyte version would show changes that never happened. Instead, the last legacy version is compared with legacy's own copy of that same database write (the "echo": a legacy version recorded a few milliseconds after the first Airbyte version, which the version model drops as a duplicate but which is still in the legacy version table). Both sides are then in legacy format, so only real changes show up, dated at the first Airbyte version. Where legacy has no echo (legacy never saw that write, or the first Airbyte version is just the snapshot taken around the cutoff), that comparison is skipped. All other comparisons are unchanged: legacy vs legacy before that point, Airbyte vs Airbyte after it. Because both sides of that comparison come from legacy, ```new_value``` on those rows is the legacy value, so fields stored differently in Airbyte (e.g. codes vs labels) show the legacy form there rather than the Airbyte one. This matches legacy's own field updates rather than improving on them, so if legacy had missed a change before that write, it shows up at the echo, as it did in legacy.
 
 ## Updating to a new version
@@ -192,6 +222,7 @@ If you update your ```customEventSchema```, this pipeline run must 'full refresh
 - ```dataFreshnessDisableDuringRange``` - optional; if set to ```true```, disables this assertion if today's date is currently between one of the ranges in ```assertionDisableDuringDateRanges```
 - ```materialisation```* - optional; may be ```'view'``` or ```'table'```. Defaults to 'table' if not set. Determines whether the ```entity_version```, ```entity_latest``` and ```entity_field_updates``` tables for this entity will be materialised by Dataform as views or tables. Recommended usage is to set this to ```'table'``` if these tables will be used more than once a day, or ```'view'``` if not to save query costs.
 - ```expirationDays``` - optional; integer number of days after which entity events for this table, or custom events with type, will be deleted.
+- - ```airbyteSyncMode```* - optional; ```'incremental_append'``` or ```'incremental_append_deduped'```. Overrides the top-level ```airbyteSyncMode``` for this entity. Only applies to Airbyte pipelines. See "Additional configuration options" above.
 
 Each object within each table's set of ```keys``` determines how ```dfe-analytics-dataform``` will transform a field within a table in your schema. It has the following attributes:
 - ```keyName``` - name of the field in your database; mandatory
