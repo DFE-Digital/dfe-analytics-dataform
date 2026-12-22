@@ -1,22 +1,26 @@
 const parameter_functions = require('./parameter_functions');
 
 module.exports = (params) => {
-  const stepNumbers = Array.from({ length: params.funnelDepth }, (_, i) => i + 1);
-  const stepFieldMetadata = stepNumbers.map(stepNumber => ({
-    ["preceding_request_path_grouped_" + stepNumber]: `The request_path_grouped for the pageview that took place ${stepNumber} step(s) before this pageview . If this was the first pageview for that day, this will be the string 'Arrived on site' rather than NULL. If there was a pageview that took place ${stepNumber + 1} steps before this pageview, but the referer of this pageview did not match the path for that pageview (so it wasn't a click) then this will be the string 'Other route' rather than NULL.`,
-    ["following_request_path_grouped_" + stepNumber]: `The request_path_grouped for the pageview that took place ${stepNumber} step(s) after this pageview . If this was the last pageview for that day, this will be the string 'Left site' rather than NULL. If there was a pageview that took place ${stepNumber + 1} steps after this pageview, but the referer of this pageview did not match the path for that pageview (so it wasn't a click) then this will be the string 'Other route' rather than NULL.`,
-    ["seconds_between_preceding_steps_" + (stepNumber - 1) + "_and_" + stepNumber]: `The number of seconds (to microsecond precision) that elapsed between the pageview that took place ${stepNumber - 1} step before this pageview and the pageview that took place ${stepNumber} steps before this pageview (and so on for further steps in other fields with names that follow this pattern).`,
-    ["seconds_between_following_steps_" + (stepNumber - 1) + "_and_" + stepNumber]: `The number of seconds (to microsecond precision) that elapsed between the pageview that took place ${stepNumber - 1} step after this pageview and the pageview that took place ${stepNumber} steps after this pageview (and so on for further steps in other fields with names that follow this pattern).`
-  })
-  );
-  function stepFields() {
-    /* Generates SQL that creates fields which require a separate field for each step in the funnel - iterating from step 2 to the step number configured in the funnelDepth parameter */
-    var sqlToReturn = '';
-    if ((!(Number.isInteger(params.funnelDepth))) || params.funnelDepth < 1) {
-      throw new Error(`${params.funnelDepth} is not valid. funnelDepth must be a positive integer.`);
-    }
-    for (let i = 2; i <= params.funnelDepth; i++) {
-      sqlToReturn += `
+    const stepNumbers = Array.from({
+        length: params.funnelDepth
+    }, (_, i) => i + 1);
+    const stepFieldMetadata = stepNumbers.map(stepNumber => ({
+        ["preceding_request_path_grouped_" + stepNumber]: `The request_path_grouped for the pageview that took place ${stepNumber} step(s) before this pageview. If this was the first pageview for that day, this will be the string 'Arrived on site' rather than NULL. If there was a pageview that took place ${stepNumber + 1} steps before this pageview, but the referer of this pageview did not match the path for that pageview (so it wasn't a click) then this will be the string 'Other route' rather than NULL.`,
+        ["following_request_path_grouped_" + stepNumber]: `The request_path_grouped for the pageview that took place ${stepNumber} step(s) after this pageview. If this was the last pageview for that day, this will be the string 'Left site' rather than NULL. If there was a pageview that took place ${stepNumber + 1} steps after this pageview, but the referer of this pageview did not match the path for that pageview (so it wasn't a click) then this will be the string 'Other route' rather than NULL.`,
+        ...(stepNumber > 1 ? {
+            ["seconds_between_preceding_steps_" + (stepNumber - 1) + "_and_" + stepNumber]: `The number of seconds (to microsecond precision) that elapsed between the pageview that took place ${stepNumber - 1} step before this pageview and the pageview that took place ${stepNumber} steps before this pageview (and so on for further steps in other fields with names that follow this pattern).`,
+            ["seconds_between_following_steps_" + (stepNumber - 1) + "_and_" + stepNumber]: `The number of seconds (to microsecond precision) that elapsed between the pageview that took place ${stepNumber - 1} step after this pageview and the pageview that took place ${stepNumber} steps after this pageview (and so on for further steps in other fields with names that follow this pattern).`
+        } : {})
+    }));
+
+    function stepFields() {
+        /* Generates SQL that creates fields which require a separate field for each step in the funnel - iterating from step 2 to the step number configured in the funnelDepth parameter */
+        var sqlToReturn = '';
+        if ((!(Number.isInteger(params.funnelDepth))) || params.funnelDepth < 1) {
+            throw new Error(`${params.funnelDepth} is not valid. funnelDepth must be a positive integer.`);
+        }
+        for (let i = 2; i <= params.funnelDepth; i++) {
+            sqlToReturn += `
   CASE
     WHEN preceding_user_requests[SAFE_ORDINAL(${i})].request_path_grouped IS NOT NULL THEN preceding_user_requests[SAFE_ORDINAL(${i})].request_path_grouped
     WHEN preceding_user_requests[SAFE_ORDINAL(${i - 1})].request_path_grouped IS NOT NULL
@@ -39,65 +43,65 @@ module.exports = (params) => {
     WHEN following_user_requests[SAFE_ORDINAL(${i})].request_path_grouped IS NOT NULL THEN following_user_requests[SAFE_ORDINAL(${i - 1})].seconds_until_next_step
     ELSE NULL
   END AS seconds_between_following_steps_${i - 1}_and_${i},\n`;
+        }
+        return sqlToReturn;
     }
-    return sqlToReturn;
-  }
-  /* Check the contents of the urlRegex configuration parameter and generate a compilation error if it is not valid */
-  if (!params.urlRegex) {
-    throw new Error(`urlRegex is missing or empty. Please specify urlRegex.`);
-  }
-  else if (params.urlRegex.includes(":") || params.urlRegex.includes("/")) {
-    throw new Error(`urlRegex contains ':' and/or '/'. Please specify a urlRegex that does not contain the protocol or the path i.e. the part starting after the :// and before the first / after the domain e.g. 'www.yourdomain.gov.uk'`);
-  }
-  if (!params.enableSessionTables) {
-    return true;
-  }
-  return publish("pageview_with_funnels_" + params.eventSourceName, {
-    ...params.defaultConfig,
-    type: "incremental",
-    protected: false,
-    bigquery: {
-      partitionBy: "DATE(occurred_at)",
-      clusterBy: ["newly_arrived"], /* This table includes certain fields which are only non-null for newly arrived traffic. Clustering by newly_arrived allows only newly arrived traffic to be queried in this table without having to process all the other traffic at the same time */
-      labels: {
-        eventsource: params.eventSourceName.toLowerCase(),
-        sourcedataset: params.bqDatasetName.toLowerCase()
-      }
-    },
-    tags: [params.eventSourceName.toLowerCase()],
-    description: "Pageview events from the events table streamed from " + params.eventSourceName + " into the " + params.bqDatasetName + " dataset in the " + params.bqProjectName + " BigQuery project, with fields added containing the paths for the previous and following " + params.funnelDepth + " pageview events in strict time AND referer order, numbered to allow funnel analysis. Fields containing the time between each step are also included.",
-    columns: Object.assign({
-      occurred_at: "The timestamp at which the event occurred in the application.",
-      event_type: "The type of the event, for example web_request. This determines the schema of the data which will be included in the data field.",
-      environment: "The application environment that the event was streamed from.",
-      namespace: "The namespace of the instance of dfe-analytics that streamed this event. For example this might identify the name of the service that streamed the event.",
-      request_user_id: "If a user was logged in when they sent a web request event that is, or caused, this event, then this is the UID of this user.",
-      request_uuid: "UUID of the web request that either is this event, or that caused this event.",
-      request_method: "Whether the web request that either is this event, or caused this event, was a GET or a POST request.",
-      request_path: "The path, starting with a / and excluding any query parameters, of the web request that either is this event, or caused this event.",
-      request_path_grouped: "request_path, except with any string between two forward slashes (/) that contains a digit (0-9) replaced with the string 'UID'. Useful for grouping pages in funnel analysis.",
-      request_user_agent: "The user agent of the web request that either is this event or caused this event. Allows a user's browser and operating system to be identified.",
-      request_referer: "The URL of any page the user was viewing when they initiated the web request that either is this event or caused this event. This is the full URL, including protocol (https://) and any query parameters, if the browser shared these with our application as part of the web request. It is very common for this referer to be truncated for referrals from external sites.",
-      request_referer_path: "The path part of request_referer, starting with a / and excluding any query parameters.",
-      request_query: "ARRAY of STRUCTs, each with a key and a value. Contains any query parameters that were sent to the application as part of the web request that was this event or caused this event.",
-      request_referer_query: "ARRAY of STRUCTs, each with a key and a value. Contains any query parameters present in request_referer.",
-      response_content_type: "Content type of any data that was returned to the browser following the web request that either was this event or caused this event. For example, 'text/html; charset=utf-8'. Image views, for example, may have a non-text/html content type.",
-      response_status: "HTTP response code returned by the application in response to the web request that either was this event or caused this event. See https://developer.mozilla.org/en-US/docs/Web/HTTP/Status.",
-      anonymised_user_agent_and_ip: "One way hash of a combination of the user's IP address and user agent. Can be used to identify the user anonymously, even when user_id is not set. Cannot be used to identify the user over a time period of longer than about a month, because of IP address changes and browser updates.",
-      device_category: "The category of device used to cause this event - desktop, mobile, bot or unknown.",
-      browser_name: "The name of the browser used to cause this event.",
-      browser_version: "The version of the browser used to cause this event.",
-      operating_system_name: "The name of the operating system used to cause this event.",
-      operating_system_vendor: "The vendor of the operating system used to cause this event.",
-      operating_system_version: "The version of the operating system used to cause this event.",
-      newly_arrived: "String indicating whether this funnel was 'Newly arrived traffic' or 'Traffic already on site'. Traffic attribution will be present for newly arrived traffic only.",
-      next_step: "String indicating whether, at the end of this funnel, the user 'Left site immediately after this' or 'Visited subsequent pages'",
-      medium: "Categorises where the traffic came from outside the site. NULL for traffic that was not newly arrived traffic. Possible values are PPC, Social, Email, Referral, Organic, or 'Direct or unknown'.",
-      referer_domain: "Domain of the site the traffic came from outside the site. NULL for traffic that was not newly arrived traffic. Note that channels other than Referral may still have a referer_domain - for example, the domain name of the search engine that PPC/Organic traffic came from, or the social media site that Social traffic came from.",
-      seconds_since_preceding_step_1: "The number of seconds (to microsecond precision) that elapsed between this pageview and the pageview that took place 1 step before this pageview.",
-      seconds_until_following_step_1: "The number of seconds (to microsecond precision) that elapsed between this pageview and the pageview that took place 1 step after this pageview."
-    }, ...stepFieldMetadata, ...parameter_functions.attributionParamFieldMetadata(params.attributionParameters))
-  }).query(ctx => `
+    /* Check the contents of the urlRegex configuration parameter and generate a compilation error if it is not valid */
+    if (!params.urlRegex) {
+        throw new Error(`urlRegex is missing or empty. Please specify urlRegex.`);
+    } else if (params.urlRegex.includes(":") || params.urlRegex.includes("/")) {
+        throw new Error(`urlRegex contains ':' and/or '/'. Please specify a urlRegex that does not contain the protocol or the path i.e. the part starting after the :// and before the first / after the domain e.g. 'www.yourdomain.gov.uk'`);
+    }
+    if (!params.enableSessionTables) {
+        return true;
+    }
+    return publish("pageview_with_funnels_" + params.eventSourceName, {
+            ...params.defaultConfig,
+            type: "incremental",
+            protected: false,
+            bigquery: {
+                partitionBy: "DATE(occurred_at)",
+                clusterBy: ["newly_arrived"],
+                /* This table includes certain fields which are only non-null for newly arrived traffic. Clustering by newly_arrived allows only newly arrived traffic to be queried in this table without having to process all the other traffic at the same time */
+                labels: {
+                    eventsource: params.eventSourceName.toLowerCase(),
+                    sourcedataset: params.bqDatasetName.toLowerCase()
+                }
+            },
+            tags: [params.eventSourceName.toLowerCase()],
+            description: "Pageview events from the events table streamed from " + params.eventSourceName + " into the " + params.bqDatasetName + " dataset in the " + params.bqProjectName + " BigQuery project, with fields added containing the paths for the previous and following " + params.funnelDepth + " pageview events in strict time AND referer order, numbered to allow funnel analysis. Fields containing the time between each step are also included.",
+            columns: Object.assign({
+                occurred_at: "The timestamp at which the event occurred in the application.",
+                event_type: "The type of the event, for example web_request. This determines the schema of the data which will be included in the data field.",
+                environment: "The application environment that the event was streamed from.",
+                namespace: "The namespace of the instance of dfe-analytics that streamed this event. For example this might identify the name of the service that streamed the event.",
+                request_user_id: "If a user was logged in when they sent a web request event that is, or caused, this event, then this is the UID of this user.",
+                request_uuid: "UUID of the web request that either is this event, or that caused this event.",
+                request_method: "Whether the web request that either is this event, or caused this event, was a GET or a POST request.",
+                request_path: "The path, starting with a / and excluding any query parameters, of the web request that either is this event, or caused this event.",
+                request_path_grouped: "request_path, except with any string between two forward slashes (/) that contains a digit (0-9) replaced with the string 'UID'. Useful for grouping pages in funnel analysis.",
+                request_user_agent: "The user agent of the web request that either is this event or caused this event. Allows a user's browser and operating system to be identified.",
+                request_referer: "The URL of any page the user was viewing when they initiated the web request that either is this event or caused this event. This is the full URL, including protocol (https://) and any query parameters, if the browser shared these with our application as part of the web request. It is very common for this referer to be truncated for referrals from external sites.",
+                request_referer_path: "The path part of request_referer, starting with a / and excluding any query parameters.",
+                request_query: "ARRAY of STRUCTs, each with a key and a value. Contains any query parameters that were sent to the application as part of the web request that was this event or caused this event.",
+                request_referer_query: "ARRAY of STRUCTs, each with a key and a value. Contains any query parameters present in request_referer.",
+                response_content_type: "Content type of any data that was returned to the browser following the web request that either was this event or caused this event. For example, 'text/html; charset=utf-8'. Image views, for example, may have a non-text/html content type.",
+                response_status: "HTTP response code returned by the application in response to the web request that either was this event or caused this event. See https://developer.mozilla.org/en-US/docs/Web/HTTP/Status.",
+                anonymised_user_agent_and_ip: "One way hash of a combination of the user's IP address and user agent. Can be used to identify the user anonymously, even when user_id is not set. Cannot be used to identify the user over a time period of longer than about a month, because of IP address changes and browser updates.",
+                device_category: "The category of device used to cause this event - desktop, mobile, bot or unknown.",
+                browser_name: "The name of the browser used to cause this event.",
+                browser_version: "The version of the browser used to cause this event.",
+                operating_system_name: "The name of the operating system used to cause this event.",
+                operating_system_vendor: "The vendor of the operating system used to cause this event.",
+                operating_system_version: "The version of the operating system used to cause this event.",
+                newly_arrived: "String indicating whether this funnel was 'Newly arrived traffic' or 'Traffic already on site'. Traffic attribution will be present for newly arrived traffic only.",
+                next_step: "String indicating whether, at the end of this funnel, the user 'Left site immediately after this' or 'Visited subsequent pages'",
+                medium: "Categorises where the traffic came from outside the site. NULL for traffic that was not newly arrived traffic. Possible values are PPC, Social, Email, Referral, Organic, or 'Direct or unknown'.",
+                referer_domain: "Domain of the site the traffic came from outside the site. NULL for traffic that was not newly arrived traffic. Note that channels other than Referral may still have a referer_domain - for example, the domain name of the search engine that PPC/Organic traffic came from, or the social media site that Social traffic came from.",
+                seconds_since_preceding_step_1: "The number of seconds (to microsecond precision) that elapsed between this pageview and the pageview that took place 1 step before this pageview.",
+                seconds_until_following_step_1: "The number of seconds (to microsecond precision) that elapsed between this pageview and the pageview that took place 1 step after this pageview."
+            }, ...stepFieldMetadata, ...parameter_functions.attributionParamFieldMetadata(params.attributionParameters))
+        }).query(ctx => `
 WITH
   web_request AS (
   /* Filter out non-web request events & non-HTML pages, remove URI formatted characters from the referer and flatten repeated parameter values in the query string into separate parameters */
@@ -397,9 +401,8 @@ CREATE TEMP FUNCTION
       WHERE
         query1.key IS NULL) )
   END
-    ) ;`
-  )
-    .postOps(ctx => `
+    ) ;`)
+        .postOps(ctx => `
     ALTER TABLE ${ctx.self()} SET OPTIONS (partition_expiration_days = ${params.webRequestEventExpirationDays || params.expirationDays || `NULL`});
 `)
 }

@@ -70,7 +70,6 @@ module.exports = (params) => {
                   page_exit_time: "Timestamp indicating when the page was exited and the next page visit in the session began. This will be NULL is the user left the site after this page.",
                   duration: "The difference in seconds between page_entry_time and page_exit_time. This will be NULL is the user left the site after this page.",
                   next_step: "String indicating whether, at the end of this funnel, the user 'Left site immediately after this' or 'Visited subsequent pages'",
-                  exit_page_flag: "Indicates is the user left the site after this page. This is included as there are a small number of instances where a user has no subsequent page visits but 'next step' field shows 'Visited subsequent pages'"
               }
           }
         } 
