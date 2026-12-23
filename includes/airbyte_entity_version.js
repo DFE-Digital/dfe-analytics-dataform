@@ -610,6 +610,16 @@ ${ctx.incremental() ? `
     SELECT ${primaryKey}, ${orderCol}, request_uuid, audit_id
     FROM ${ctx.self()} WHERE valid_to IS NULL
     ) AS cur USING (${primaryKey}, ${orderCol})` : ``}
+    WHERE NOT (
+      source_data.deleted_at IS NULL
+      AND EXISTS (
+        SELECT 1
+        FROM ${ctx.self()} closed
+        WHERE closed.valid_to IS NOT NULL
+          AND closed.${primaryKey} = source_data.${primaryKey}
+          AND closed.${orderCol} = source_data.${orderCol}
+      )
+    )
     
     UNION ALL
 
