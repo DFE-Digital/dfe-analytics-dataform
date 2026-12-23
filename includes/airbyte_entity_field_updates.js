@@ -27,6 +27,8 @@
      Because both sides of the seam come from legacy, new_value on a seam row is the legacy value, so
      fields stored differently in Airbyte (e.g. codes vs labels) show the legacy form on that row.
    - Keys added after the legacy freeze read as NULL on the legacy side of the seam.
+   - Web request details (request_path etc.) come from audited_web_requests, which only starts at the
+     legacy merge cutoff. Updates from legacy versions take them from the legacy version table instead.
 */
 
 const data_functions = require("./data_functions");
@@ -34,6 +36,26 @@ const parameterFunctions = require("./parameter_functions");
 const airbyteReconciliation = require("./airbyte_reconciliation");
 const airbyteAudits = require("./airbyte_audits");
 
+
+/* Web request columns carried on audit-linked field updates tables. The legacy version table and
+   audited_web_requests both have all of these, under the same names. */
+const webRequestColumns = [
+    'request_user_id',
+    'request_method',
+    'request_path',
+    'request_user_agent',
+    'request_referer',
+    'request_query',
+    'response_content_type',
+    'response_status',
+    'anonymised_user_agent_and_ip',
+    'device_category',
+    'browser_name',
+    'browser_version',
+    'operating_system_name',
+    'operating_system_vendor',
+    'operating_system_version'
+];
 
 module.exports = (params) => {
     if (!params.enableAirbyteSource) return null;
@@ -341,28 +363,31 @@ FROM
   JOIN UNNEST(previous_data) AS previous_data_combined ON new_data_combined.key = previous_data_combined.key
 WHERE
   IFNULL(new_data_combined.value, "null") != IFNULL(previous_data_combined.value, "null")
-)
+)${auditLinked && legacySeam ? `,
+legacy_web_requests AS (
+  /* web request details for legacy versions. The version model keeps legacy valid_from unchanged, so
+     (primary key, valid_from) identifies the version. One row per version so the join can't fan out. */
+  SELECT
+    CAST(${primaryKey} AS STRING) AS ${primaryKey},
+    valid_from,
+    ${webRequestColumns.join(',\n    ')}
+  FROM
+    ${ctx.ref(legacyModel)}
+  WHERE
+    request_uuid IS NOT NULL
+    ${params.webRequestEventExpirationDays ? `AND DATE(valid_from) >= CURRENT_DATE - ${params.webRequestEventExpirationDays}` : ``}
+  QUALIFY ROW_NUMBER() OVER (PARTITION BY CAST(${primaryKey} AS STRING), valid_from ORDER BY request_uuid) = 1
+)` : ``}
 ${auditLinked ? `
 SELECT
   field_updates.*,
-  web.request_user_id,
-  web.request_method,
-  web.request_path,
-  web.request_user_agent,
-  web.request_referer,
-  web.request_query,
-  web.response_content_type,
-  web.response_status,
-  web.anonymised_user_agent_and_ip,
-  web.device_category,
-  web.browser_name,
-  web.browser_version,
-  web.operating_system_name,
-  web.operating_system_vendor,
-  web.operating_system_version
+  ${webRequestColumns.map(c => legacySeam ? `COALESCE(web.${c}, legacy_web.${c}) AS ${c}` : `web.${c}`).join(',\n  ')}
 FROM field_updates
 LEFT JOIN ${ctx.ref(airbyteAudits.auditNames(params, tableSchema).auditedWebRequestsTableName)} AS web
-  USING (request_uuid)` 
+  ON web.request_uuid = field_updates.request_uuid
+${legacySeam ? `LEFT JOIN legacy_web_requests AS legacy_web
+  ON legacy_web.${primaryKey} = CAST(field_updates.${primaryKey} AS STRING)
+  AND legacy_web.valid_from = field_updates.occurred_at` : ``}` 
   : `SELECT * FROM field_updates`}
 `)
             .postOps(ctx => materialisation == 'table'
