@@ -19,7 +19,7 @@ module.exports = (params) => {
   ).tags([params.eventSourceName.toLowerCase(), 'airbyte'])
     .query(ctx =>
       "SELECT MAX(_airbyte_extracted_at) AS last_airbyte_sync_at" +
-      "FROM `" + projectName + "." + heartbeat.datasetName + "." + heartbeat.tableName + "`" +
+      " FROM `" + projectName + "." + heartbeat.datasetName + "." + heartbeat.tableName + "`" +
       " HAVING last_airbyte_sync_at IS NULL" +
 
       " OR last_airbyte_sync_at < TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL " + heartbeat.freshnessHours + " HOUR)"
