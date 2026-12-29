@@ -35,13 +35,12 @@ module.exports = (params) => {
             columns: Object.assign({
                 valid_from: "Timestamp from which this version of this entity started to be valid.",
                 valid_to: "Timestamp until which this version of this entity was valid.",
-                type: "Event type of the event that provided us with this version of this entity. Either entity_created, entity_updated or entity_imported.",
+                event_type: "Event type of the event that provided us with this version of this entity. Either entity_created, entity_updated or entity_imported.",
                 id: {
                     description: "ID of this entity from the database.",
                     bigqueryPolicyTags: tableSchema.hidePrimaryKey && params.hiddenPolicyTagLocation  ? [params.hiddenPolicyTagLocation] : []
                 },
                 created_at: "Timestamp this entity was first saved in the database, according to this version of the entity.",
-                updated_at: "Timestamp this entity was last updated in the database, according to this version of the entity.",
                 request_user_id: "If a user was logged in when they sent a web request event that caused this version to be created, then this is the UID of this user.",
                 request_uuid: "UUID of the web request that caused this version to be created.",
                 request_method: "Whether the web request that caused this version to be created was a GET or a POST request.",
