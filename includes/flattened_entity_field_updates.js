@@ -32,7 +32,6 @@ module.exports = (params) => {
                 bigqueryPolicyTags: tableSchema.hidePrimaryKey && params.hiddenPolicyTagLocation ? [params.hiddenPolicyTagLocation] : []
             },
             created_at: "Timestamp this entity was first saved in the database, according to the streamed update event.",
-            updated_at: "Timestamp this entity was last updated in the database, according to the streamed update event. Should be similar to occurred_at.",
             key_updated: "The name of the field that was updated.",
             new_value: {
                 description: "The value of this field after it was updated.",

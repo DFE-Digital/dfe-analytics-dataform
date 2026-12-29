@@ -35,7 +35,7 @@ module.exports = (params) => {
             columns: Object.assign({
                 valid_from: "Timestamp from which this version of this entity started to be valid.",
                 valid_to: "Timestamp until which this version of this entity was valid.",
-                type: "Event type of the event that provided us with this version of this entity. Either entity_created, entity_updated or entity_imported.",
+                event_type: "Event type of the event that provided us with this version of this entity. Either entity_created, entity_updated or entity_imported.",
                 id: {
                     description: "ID of this entity from the database.",
                     bigqueryPolicyTags: tableSchema.hidePrimaryKey && params.hiddenPolicyTagLocation  ? [params.hiddenPolicyTagLocation] : []
